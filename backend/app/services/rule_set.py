@@ -31,7 +31,8 @@ class RuleSetService(BaseModuleService):
                     "id": max_id,
                     "规则名称": rule["name"],
                     "适用情形": rule["category"],
-                    "触发条件": "、".join(rule["keywords"]),
+                    "触发条件": rule.get(
+                        "trigger_description", "、".join(rule["keywords"])),
                     "建议方案": rule["suggestion"],
                     "登记编号": f"RULE-{max_id:04d}",
                     "负责人": "系统导入",

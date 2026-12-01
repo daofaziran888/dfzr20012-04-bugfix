@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
+from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult, RetryScanPayload
 from app.services import service_for
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
@@ -89,6 +89,17 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     if missing:
         return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
     return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
+
+
+@router.post("/{module}/{entry_id}/retry-scan", response_model=ActionResult)
+def retry_scan(module: str, entry_id: int, payload: RetryScanPayload) -> ActionResult:
+    """附件补交后重试原扫描：恢复原报告编号，只追加真正新增且经核实的风险。"""
+    service = require_service(module)
+    retry = getattr(service, "retry_scan", None)
+    if retry is None:
+        raise HTTPException(status_code=404, detail=f"{module} 不支持重试扫描")
+    entry, message = retry(entry_id, payload.values)
+    return ActionResult(ok=entry is not None, message=message, entry=entry)
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)

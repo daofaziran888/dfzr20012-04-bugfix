@@ -251,3 +251,22 @@ h2 {
     max-height: 90dvh;
   }
 }
+
+/* 并存风险证据：保留原文换行，便于逐项复核 */
+.data-table td.cell-multiline {
+  min-width: 18em;
+  max-width: 34em;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  word-break: break-word;
+}
+.create-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #9eafa4;
+  border-radius: 6px;
+  padding: 8px;
+  font: inherit;
+  resize: vertical;
+}
+.notice-text { color: #175849; }

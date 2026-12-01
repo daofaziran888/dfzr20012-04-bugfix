@@ -183,11 +183,17 @@ RULES: list[dict[str, Any]] = [
     },
     {
         "id": "R020", "name": "违约金与定金并存",
+        # 不由关键词命中直接成立：并存必须按违约情形核对适用范围与触发条件。
         "keywords": ["违约金", "定金", "并存", "同时"],
         "patterns": [r"违约金.*定金|定金.*违约金"],
+        "coexistence": True,
         "risk_level": "高风险", "category": "责任条款",
         "suggestion": "违约金和定金不能同时适用，建议明确选择其一作为违约责任形式。",
         "resolution": "明确违约金与定金的择一适用",
+        "trigger_description": (
+            "同一条文（或其引用且已提交的附件）的同一违约情形下同时约定违约金与定金，"
+            "且原文明确允许共同适用、未约定择一"
+        ),
         "enabled": True,
     },
 ]
@@ -201,6 +207,14 @@ def get_enabled_rules() -> list[dict[str, Any]]:
     return [rule for rule in RULES if rule["enabled"]]
 
 
+def get_coexistence_rule() -> dict[str, Any] | None:
+    """返回并存规则；并存判定由 coexistence 模块完成，不走关键词扫描。"""
+    for rule in get_enabled_rules():
+        if rule.get("coexistence"):
+            return rule
+    return None
+
+
 def scan_clause(clause_text: str) -> list[dict[str, Any]]:
     """对单条合同条款执行规则扫描，返回命中的风险列表。
 
@@ -210,6 +224,10 @@ def scan_clause(clause_text: str) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
 
     for rule in get_enabled_rules():
+        # 并存规则需要同一条文、同一违约情形和共同适用表述三项证据，
+        # 单个关键词命中不能作为并用证据。
+        if rule.get("coexistence"):
+            continue
         matched_keywords: list[str] = []
         matched_patterns: list[str] = []
         matched_excerpts: list[str] = []

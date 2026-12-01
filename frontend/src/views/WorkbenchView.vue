@@ -47,7 +47,12 @@
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
-          <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+          <td
+            v-for="column in meta.fields"
+            :key="column"
+            :class="{ 'cell-multiline': meta.multilineFields?.includes(column) }"
+            :data-testid="`cell-${row.id}-${column}`"
+          >{{ displayValue(row[column]) }}</td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
@@ -59,6 +64,15 @@
               @click="runAction(action, row)"
             >
               {{ action }}
+            </button>
+            <button
+              v-if="meta.rescanAction"
+              class="link"
+              type="button"
+              :data-testid="`action-${row.id}-${meta.rescanAction}`"
+              @click="openRescan(row)"
+            >
+              {{ meta.rescanAction }}
             </button>
           </td>
         </tr>
@@ -73,9 +87,19 @@
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
-        <label v-for="field in meta.fields" :key="field" class="create-field">
+        <label v-for="field in createFields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
+          <textarea
+            v-if="meta.textareaFields?.includes(field)"
+            v-model="createValues[field]"
+            :data-testid="`create-${field}`"
+            rows="5"
+          />
+          <input
+            v-else
+            v-model="createValues[field]"
+            :data-testid="`create-${field}`"
+          />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -86,9 +110,43 @@
       </form>
     </div>
 
+    <div v-if="rescanTarget" class="modal-backdrop" data-testid="rescan-modal">
+      <form class="modal" @submit.prevent="submitRescan">
+        <h3>恢复原扫描 · {{ rescanTarget["登记编号"] || rescanTarget.id }}</h3>
+        <p class="page-desc">
+          补交附件后重试原报告：沿用原报告编号，只追加真正新增且已核实的风险，已登记的建议不会重复派发。
+        </p>
+        <label class="create-field">
+          <span>附件材料</span>
+          <textarea
+            v-model="rescanValues['附件材料']"
+            data-testid="rescan-appendix"
+            rows="6"
+            placeholder="粘贴补交的附件原文（例如附件二全文）"
+          />
+        </label>
+        <label class="create-field">
+          <span>合同正文（可选，更正后的全文）</span>
+          <textarea
+            v-model="rescanValues['扫描结果']"
+            data-testid="rescan-contract"
+            rows="8"
+            placeholder="如需更正合同正文，请粘贴更正后的全文；留空则沿用原报告正文"
+          />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="rescanTarget = null">取消</button>
+          <button class="btn primary" data-testid="submit-rescan" type="submit" :disabled="rescanning">
+            {{ rescanning ? '重试中…' : '重试原报告' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
-      <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
+      <span v-if="noticeMessage" class="notice-text" data-testid="notice">{{ noticeMessage }}</span>
+      <span v-if="errorMessage" class="error-text" data-testid="error">{{ errorMessage }}</span>
     </footer>
   </section>
 </template>
@@ -101,20 +159,28 @@ import {
   downloadEntries,
   listEntries,
   moduleMeta,
+  retryScan,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { CellValue, EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const noticeMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
+const createFields = computed(() =>
+  meta.createFields?.length ? meta.createFields : meta.fields,
+)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const rescanTarget = ref<EntryRow | null>(null)
+const rescanValues = ref<Record<string, string>>({})
+const rescanning = ref(false)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -129,6 +195,11 @@ const statusSummary = computed(() =>
     count: rows.value.filter((row) => String(row.status) === status).length,
   })),
 )
+
+function displayValue(value: CellValue): string {
+  if (value === null || value === undefined || value === '') return '—'
+  return String(value)
+}
 
 function resetFilters() {
   filters.value = {}
@@ -145,18 +216,21 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  createValues.value = Object.fromEntries(createFields.value.map((field) => [field, '']))
   errorMessage.value = ''
+  noticeMessage.value = ''
   showCreate.value = true
 }
 
 async function submitCreate() {
   creating.value = true
   errorMessage.value = ''
+  noticeMessage.value = ''
   try {
     const result = await createEntry(meta.key, createValues.value)
     if (!result.ok) throw new Error(result.message)
     showCreate.value = false
+    noticeMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '登记失败'
@@ -167,12 +241,42 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  noticeMessage.value = ''
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
+    noticeMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+function openRescan(row: EntryRow) {
+  rescanTarget.value = row
+  rescanValues.value = { 附件材料: '', 扫描结果: '' }
+  errorMessage.value = ''
+  noticeMessage.value = ''
+}
+
+async function submitRescan() {
+  if (!rescanTarget.value) return
+  rescanning.value = true
+  errorMessage.value = ''
+  noticeMessage.value = ''
+  try {
+    const values: Record<string, string> = {}
+    if (rescanValues.value['附件材料']?.trim()) values['附件材料'] = rescanValues.value['附件材料']
+    if (rescanValues.value['扫描结果']?.trim()) values['扫描结果'] = rescanValues.value['扫描结果']
+    const result = await retryScan(meta.key, Number(rescanTarget.value.id), values)
+    if (!result.ok) throw new Error(result.message)
+    rescanTarget.value = null
+    noticeMessage.value = result.message
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '重试扫描失败'
+  } finally {
+    rescanning.value = false
   }
 }
 
